@@ -1,4 +1,4 @@
-name: Build calculator
+name: Build tictactoe
 on:
   push:
   workflow_dispatch:
@@ -14,7 +14,7 @@ jobs:
           mkdir -p src/pages/index src/common
           cat > package.json <<'END_FILE'
           {
-           "name": "calc",
+           "name": "tictactoe",
            "version": "1.0.0",
            "scripts": {
             "build": "aiot build"
@@ -26,8 +26,8 @@ jobs:
           END_FILE
           cat > src/manifest.json <<'END_FILE'
           {
-           "package": "com.minimal.calc",
-           "name": "Калькулятор",
+           "package": "com.minimal.tictactoe",
+           "name": "Крестики-нолики",
            "versionName": "1.0.0",
            "versionCode": 1,
            "minPlatformVersion": 1000,
@@ -58,137 +58,250 @@ jobs:
           cat > src/pages/index/index.ux <<'END_FILE'
           <template>
             <div class="page">
-              <div class="screen">
-                <text class="expr">{{ expr }}</text>
-                <text class="{{ result.length > 9 ? 'result small' : 'result' }}">{{ result }}</text>
+              <div class="view" if="{{ mode === 0 }}">
+                <text class="title">Крестики-нолики</text>
+                <div class="btn" for="{{ item in menu }}" onclick="start($idx)">
+                  <text class="btxt">{{ item }}</text>
+                </div>
               </div>
-              <div class="row" for="{{ row in rows }}">
-                <div class="key {{ k.c }}" for="{{ k in row }}" onclick="press(k.t)">
-                  <text class="label {{ k.c }}-t">{{ k.t }}</text>
+              <div class="view" if="{{ mode > 0 }}">
+                <text class="status">{{ status }}</text>
+                <div class="row" for="{{ r in rows }}">
+                  <div class="cell {{ cells[i].win ? 'win' : '' }}" for="{{ i in r }}" onclick="tap(i)">
+                    <image class="mark" src="/common/x.png" if="{{ cells[i].v === 'x' }}"></image>
+                    <image class="mark" src="/common/o.png" if="{{ cells[i].v === 'o' }}"></image>
+                  </div>
+                </div>
+                <div class="bar">
+                  <div class="small" onclick="back"><text class="stxt">Меню</text></div>
+                  <div class="small" onclick="reset"><text class="stxt">Заново</text></div>
                 </div>
               </div>
             </div>
           </template>
 
           <script>
-          const OPS = ['+', '−', '×', '÷']
+          const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]
 
-          function calc(parts) {
-            const s = [Number(parts[0])]
-            for (let i = 1; i < parts.length; i += 2) {
-              const op = parts[i]
-              const n = Number(parts[i + 1])
-              if (op === '×') s[s.length - 1] *= n
-              else if (op === '÷') s[s.length - 1] /= n
-              else s.push(op === '−' ? -n : n)
-            }
-            return s.reduce((a, b) => a + b, 0)
+          function winner(b) {
+            return LINES.find(l => b[l[0]] && b[l[0]] === b[l[1]] && b[l[0]] === b[l[2]])
           }
 
-          function show(v) {
-            if (!isFinite(v)) return 'Ошибка'
-            return String(Number(v.toPrecision(10))).replace('.', ',')
+          function free(b) {
+            return [0,1,2,3,4,5,6,7,8].filter(i => !b[i])
+          }
+
+          function pick(a) {
+            return a[Math.floor(Math.random() * a.length)]
+          }
+
+          function finishing(b, p) {
+            return free(b).find(i => {
+              const c = b.slice()
+              c[i] = p
+              return !!winner(c)
+            })
+          }
+
+          function score(b, p) {
+            if (winner(b)) return -(free(b).length + 1)
+            const f = free(b)
+            if (!f.length) return 0
+            return Math.max.apply(null, f.map(i => {
+              b[i] = p
+              const s = -score(b, p === 'x' ? 'o' : 'x')
+              b[i] = ''
+              return s
+            }))
+          }
+
+          function botMove(b, level) {
+            const f = free(b)
+            if (level === 1) return pick(f)
+            if (level === 2) {
+              let m = finishing(b, 'o')
+              if (m === undefined) m = finishing(b, 'x')
+              return m === undefined ? pick(f) : m
+            }
+            let best = -100
+            let moves = []
+            f.forEach(i => {
+              const c = b.slice()
+              c[i] = 'o'
+              const s = -score(c, 'x')
+              if (s > best) {
+                best = s
+                moves = [i]
+              } else if (s === best) moves.push(i)
+            })
+            return pick(moves)
           }
 
           export default {
             private: {
-              parts: [],
-              cur: '0',
-              done: false,
-              expr: '',
-              result: '0',
-              rows: [
-                ['C', '←', '%', '÷'],
-                ['7', '8', '9', '×'],
-                ['4', '5', '6', '−'],
-                ['1', '2', '3', '+'],
-                ['±', '0', ',', '=']
-              ].map((r, y) => r.map((t, x) => ({
-                t: t,
-                c: t === '=' ? 'eq' : x === 3 ? 'op' : y === 0 ? 'fn' : 'num'
-              })))
+              mode: 0,
+              menu: ['Лёгкий', 'Нормальный', 'Сложный', 'Вдвоём'],
+              rows: [[0,1,2],[3,4,5],[6,7,8]],
+              cells: [],
+              turn: 'x',
+              over: false,
+              wait: false,
+              status: ''
             },
 
-            press(t) {
-              if (t === 'C') {
-                this.parts = []
-                this.cur = '0'
-                this.done = false
-              } else if (OPS.indexOf(t) >= 0) {
-                if (this.cur !== '') this.parts = this.parts.concat(this.cur, t)
-                else this.parts = this.parts.slice(0, -1).concat(t)
-                this.cur = ''
-                this.done = false
-              } else if (t === '=') {
-                if (!this.parts.length) return
-                const all = this.cur !== '' ? this.parts.concat(this.cur) : this.parts.slice(0, -1)
-                const v = calc(all)
-                this.expr = all.join(' ').replace(/\./g, ',') + ' ='
-                this.result = show(v)
-                this.cur = isFinite(v) ? String(Number(v.toPrecision(10))) : '0'
-                this.parts = []
-                this.done = true
-                return
-              } else if (t === '←') {
-                if (this.done) this.cur = '0'
-                else this.cur = this.cur.slice(0, -1)
-                if (this.cur === '-') this.cur = ''
-                this.done = false
-              } else if (t === '±') {
-                if (this.cur !== '' && this.cur !== '0') {
-                  this.cur = this.cur[0] === '-' ? this.cur.slice(1) : '-' + this.cur
-                }
-              } else if (t === '%') {
-                if (this.cur !== '') this.cur = String(Number((Number(this.cur) / 100).toPrecision(10)))
-              } else {
-                if (this.done) {
-                  this.cur = ''
-                  this.done = false
-                }
-                if (t === ',') {
-                  if (this.cur.indexOf('.') < 0) this.cur = (this.cur || '0') + '.'
-                } else if (this.cur === '0') this.cur = t
-                else if (this.cur.length < 12) this.cur += t
-              }
-              this.expr = this.parts.join(' ').replace(/\./g, ',')
-              const last = this.parts.length ? this.parts[this.parts.length - 2] : '0'
-              this.result = (this.cur !== '' ? this.cur : last).replace('.', ',')
+            start(i) {
+              this.mode = i + 1
+              this.reset()
+            },
+
+            back() {
+              clearTimeout(this.timer)
+              this.mode = 0
+            },
+
+            reset() {
+              clearTimeout(this.timer)
+              this.cells = [0,1,2,3,4,5,6,7,8].map(() => ({ v: '', win: false }))
+              this.turn = 'x'
+              this.over = false
+              this.wait = false
+              this.status = this.mode === 4 ? 'Ход: крестик' : 'Ваш ход'
+            },
+
+            tap(i) {
+              if (this.over || this.wait || this.cells[i].v) return
+              this.put(i)
+              if (this.over || this.mode === 4) return
+              this.wait = true
+              this.status = 'Ход бота'
+              this.timer = setTimeout(() => {
+                this.wait = false
+                this.put(botMove(this.cells.map(c => c.v), this.mode))
+              }, 450)
+            },
+
+            put(i) {
+              const p = this.turn
+              const b = this.cells.map(c => c.v)
+              b[i] = p
+              const line = winner(b)
+              this.cells = b.map((v, n) => ({ v: v, win: !!line && line.indexOf(n) >= 0 }))
+              this.turn = p === 'x' ? 'o' : 'x'
+              if (line) {
+                this.over = true
+                if (this.mode === 4) this.status = p === 'x' ? 'Победил крестик' : 'Победил нолик'
+                else this.status = p === 'x' ? 'Вы победили!' : 'Победил бот'
+              } else if (!free(b).length) {
+                this.over = true
+                this.status = 'Ничья'
+              } else if (this.mode === 4) {
+                this.status = this.turn === 'x' ? 'Ход: крестик' : 'Ход: нолик'
+              } else this.status = 'Ваш ход'
             }
           }
           </script>
 
           <style>
-          .page { width: 432px; height: 514px; flex-direction: column; align-items: center; background-color: #000000; padding-top: 20px; }
-          .screen { width: 350px; height: 108px; flex-direction: column; align-items: flex-end; justify-content: flex-end; }
-          .expr { width: 350px; text-align: right; font-size: 22px; color: #6e6e73; lines: 1; text-overflow: ellipsis; }
-          .result { width: 350px; text-align: right; font-size: 60px; color: #ffffff; lines: 1; }
-          .small { font-size: 40px; }
-          .row { width: 384px; height: 64px; margin-top: 8px; justify-content: space-between; }
-          .key { width: 90px; height: 64px; border-radius: 30px; justify-content: center; align-items: center; }
-          .num { background-color: #1c1c1e; }
-          .fn { background-color: #3a3a3c; }
-          .op { background-color: #2c2c2e; }
-          .eq { background-color: #d1d1d6; }
-          .label { font-size: 32px; color: #ffffff; }
-          .op-t { color: #aeaeb2; font-size: 38px; }
-          .eq-t { color: #000000; font-size: 38px; }
+          .page { width: 432px; height: 514px; background-color: #000000; justify-content: center; }
+          .view { width: 432px; height: 514px; flex-direction: column; align-items: center; padding-top: 24px; }
+          .title { font-size: 34px; color: #ffffff; margin-top: 16px; margin-bottom: 14px; }
+          .btn { width: 320px; height: 76px; margin-top: 12px; border-radius: 38px; background-color: #1c1c1e; justify-content: center; align-items: center; }
+          .btxt { font-size: 32px; color: #ffffff; }
+          .status { width: 340px; height: 48px; text-align: center; font-size: 30px; color: #d1d1d6; }
+          .row { width: 340px; height: 108px; margin-top: 8px; justify-content: space-between; }
+          .cell { width: 108px; height: 108px; border-radius: 26px; background-color: #1c1c1e; justify-content: center; align-items: center; }
+          .win { background-color: #48484a; }
+          .mark { width: 80px; height: 80px; }
+          .bar { width: 312px; height: 56px; margin-top: 12px; justify-content: space-between; }
+          .small { width: 150px; height: 56px; border-radius: 28px; background-color: #2c2c2e; justify-content: center; align-items: center; }
+          .stxt { font-size: 26px; color: #ffffff; }
           </style>
           END_FILE
-          cat > icon.py <<'END_FILE'
-          import zlib,struct
-          def px(x,y):
-              if (x-96)**2+(y-96)**2>96**2: return (0,0,0,0)
-              if 52<=x<140 and (70<=y<86 or 106<=y<122): return (209,209,214,255)
-              return (44,44,46,255)
-          raw=b"".join(b"\0"+bytes(c for x in range(192) for c in px(x,y)) for y in range(192))
-          def ch(t,d): return struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d))
-          open("src/common/logo.png","wb").write(b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",struct.pack(">IIBBBBB",192,192,8,6,0,0,0))+ch(b"IDAT",zlib.compress(raw))+ch(b"IEND",b""))
-          END_FILE
-          python3 icon.py
+          base64 -d > src/common/logo.png <<'END_IMG'
+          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
+          qFKIQEH1AAAAAElFTkSuQmCC
+          END_IMG
+          base64 -d > src/common/x.png <<'END_IMG'
+          iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAMAAAC5zwKfAAAAYFBMVEUAAAD/RTr/Pj7/RDn/VVX/
+          AAD/Qzn/RTn/f3//RTn/RTr/RTr/fwD/Kir/Pzn/TED/ZjMAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+LfIGAAAAIHRSTlMA/QRnAwEzlgJWu8cCBiz/BQAAAAAA
+          AAAAAAAAAAAAAK55KjIAAAGRSURBVHja7djbkoMgDAZgEkBB9/T+T7t2djttJSGnXpqbXmi+kZYp
+          +U3pqqtiVQtiqe/r+Pj7KHpv3tFSXXLuqBfLvaPR3rLDrXpCnYePjkJ68F9ZJ+KjoxPP2HAHk/jk
+          ASy1DV/H02WNiEIDpgwW8dWDbVgzphUM4smDPY1L7qAXzx6sw921IqjFwYNl3DjDI/Li6K3URiyv
+          Pwsvkl4lb1SJlNcqsxSFqH4+pWjyFKLRE0WzJ4gObyq6vIno9FjR7TFiwKPFiEeJPeRRYswTRbMn
+          iA5vKrq8iej0WNHtMWLAu4n9rd4Bfp3Bnn4i3jIuOWunPaUXEBnPLbKeU5x4LnHqOUTBM4vE/32O
+          iNT5kQIieR59+kXmfEOvyJ6XTnFy/rrE6XnuEIX5wCyK84ZRVMwvJlE1DxlE5XylFlskz5SAR85m
+          QqK35xkp0ZvzjJjorXlGTPTWPCMlenOeERK9Pc/ME705z3yv9EbMQp5mRabj2Dl529blWL76Zdq9
+          g7tufd0ndVQsDYvlALd3XHUVUb9wWw8488PhbAAAAABJRU5ErkJggg==
+          END_IMG
+          base64 -d > src/common/o.png <<'END_IMG'
+          iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAMAAAC5zwKfAAAAYFBMVEUj4FwuzVU//z8x1FlV/6oz
+          mTMktkgA/6oAAAAw0lhV/1UA/wAz4F4+/34v0lgA/38v01kw01gvz1cv0lgu0lgv0lgt1Fk/vz8s
+          yFRVqlV//38vzlYAf38A//8vzlYAqlV9jI0jAAAAIHRSTlMTYQTaAwUOAwD9AwH/BI0CSsz8czGz
+          EQQRAwKyAgGOA6mIAfsAAAOpSURBVHja7VjbduIwDDTQ7sp2Yse5BxL4/79cObTBii8JsI/o9JTT
+          1EwkWRqPzOA/G/sAfgCtyZvo8mOed2KQbwPKoRvJAyHGNwAHYX/3dVGpCn+KurV/ayFfAxwm/Heh
+          DEfLrOGnUYUFFS8Aag1QKx6wxmKKJwElfqFoeMRM1YIenwG03iFcyaOQRczJIGAHfxTfsIbhsp2A
+          OTCT8U0rQMtdgAKqVLQ/hgsU5noH4NHi7bCSn1Qn5SZgDtds27/fvWFe1MzDO4TS91PX3uMGjjIJ
+          KOAQcqRRaI0JICp0IQF4htrbj7kx7tYXXjVlh1U9MtofzNCN5NWdDyx/DbY3+sqsXlmjGzFAgRtC
+          FqvWUs7okBlAuyoqk99kBHAO2PUP+6uTfpPXpOxXQTPSwScXzzDIZbCRekob7SSDgAIKgtdjjYeJ
+          EqBxfMyu8BUE1Lpx463XBeHkxm6ek8fWaRjmOOhmkB/ieOtsZ5Wz9gH4Bcpx8Jo+bXLSAKadfEAJ
+          LUm0Th+ZX3AhtSg8QHdLSl6lAp6XyyLcgOzxyisPpzlyiLk1ZjrtAerR6brLtqLICW2yhWrZksKe
+          sPtxU6CQnD+SyJYUMjdi2FYxkziFCoeF2sTcpm1VlIPKArvCQim5gN4DWD36r1mAWPp9qcIhMS0u
+          sMD7suppwEsA8C0PmzTgTg/rNGAwxXsr2weMpDgJeE2VDWXDfkdha3lJFTZtvTolekOtV3itB1N3
+          4s9sM+EvJ6QF8C+op+iLuQx7amWSYN0QYqeKrDcIlibR5Exu7PFlERml+37mUPBl76HnHZEPfiXH
+          aEHXJIKW2j2YyR4+AOXkSC8UDu35HMXLUTqUYQG2kiLLqhLFKdyiU5Ejc0ukGhGUInMcrpbrw3nE
+          b1NZX8tzWH3RLJYZyi89eB13hF5lnIiMmJybi7Wksw3GN7rBDmt5uBYZBPCsicQurcCeR7VOCDF0
+          82luJ9TVS0VctAeGAFM5S3pvQs2uKdE+k9zJnypwmEerlDfv2jyv5vsVoOxAhcae+4c/nRkih0OT
+          lNRyzyT6kLnD1qw3nklVbIx6/lnBAlQMahdcZlrPv+C8PIl9A676DvUmi5CT2THQB08yFqG77w0n
+          sdGfuMSYr0VaxSObk3FVR29uWJyTcUw0PiY+sHDRe7W45sAaB13bafYX1da3UUWPb9MvXabJ+WKG
+          1VXVzIYdyGygnX79uu+2Hm+hE/LNC0mcuvNBo92QxcZNzfO51P0AvmD/ADT84xQfABVpAAAAAElF
+          TkSuQmCC
+          END_IMG
           npm install
           npm run build
+          ls dist/*.rpk
       - uses: actions/upload-artifact@v4
         with:
-          name: calculator-rpk
+          name: tictactoe-rpk
           path: dist/*.rpk
           if-no-files-found: error 
