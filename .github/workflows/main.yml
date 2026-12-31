@@ -169,7 +169,6 @@ jobs:
           .fn { background-color: #3a3a3c; }
           .op { background-color: #2c2c2e; }
           .eq { background-color: #d1d1d6; }
-          .key:active { background-color: #636366; }
           .label { font-size: 32px; color: #ffffff; }
           .op-t { color: #aeaeb2; font-size: 38px; }
           .eq-t { color: #000000; font-size: 38px; }
