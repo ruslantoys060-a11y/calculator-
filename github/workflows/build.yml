@@ -1,0 +1,195 @@
+name: Build calculator
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build RPK
+        run: |
+          mkdir -p src/pages/index src/common
+          cat > package.json <<'END_FILE'
+          {
+           "name": "calc",
+           "version": "1.0.0",
+           "scripts": {
+            "build": "aiot build"
+           },
+           "devDependencies": {
+            "aiot-toolkit": "2.0.5"
+           }
+          }
+          END_FILE
+          cat > src/manifest.json <<'END_FILE'
+          {
+           "package": "com.minimal.calc",
+           "name": "Калькулятор",
+           "versionName": "1.0.0",
+           "versionCode": 1,
+           "minPlatformVersion": 1000,
+           "icon": "/common/logo.png",
+           "deviceTypeList": [
+            "watch"
+           ],
+           "features": [],
+           "config": {
+            "logLevel": "off",
+            "designWidth": 432
+           },
+           "router": {
+            "entry": "pages/index",
+            "pages": {
+             "pages/index": {
+              "component": "index"
+             }
+            }
+           }
+          }
+          END_FILE
+          cat > src/app.ux <<'END_FILE'
+          <script>
+          export default {}
+          </script>
+          END_FILE
+          cat > src/pages/index/index.ux <<'END_FILE'
+          <template>
+            <div class="page">
+              <div class="screen">
+                <text class="expr">{{ expr }}</text>
+                <text class="{{ result.length > 9 ? 'result small' : 'result' }}">{{ result }}</text>
+              </div>
+              <div class="row" for="{{ row in rows }}">
+                <div class="key {{ k.c }}" for="{{ k in row }}" onclick="press(k.t)">
+                  <text class="label {{ k.c }}-t">{{ k.t }}</text>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <script>
+          const OPS = ['+', '−', '×', '÷']
+
+          function calc(parts) {
+            const s = [Number(parts[0])]
+            for (let i = 1; i < parts.length; i += 2) {
+              const op = parts[i]
+              const n = Number(parts[i + 1])
+              if (op === '×') s[s.length - 1] *= n
+              else if (op === '÷') s[s.length - 1] /= n
+              else s.push(op === '−' ? -n : n)
+            }
+            return s.reduce((a, b) => a + b, 0)
+          }
+
+          function show(v) {
+            if (!isFinite(v)) return 'Ошибка'
+            return String(Number(v.toPrecision(10))).replace('.', ',')
+          }
+
+          export default {
+            private: {
+              parts: [],
+              cur: '0',
+              done: false,
+              expr: '',
+              result: '0',
+              rows: [
+                ['C', '←', '%', '÷'],
+                ['7', '8', '9', '×'],
+                ['4', '5', '6', '−'],
+                ['1', '2', '3', '+'],
+                ['±', '0', ',', '=']
+              ].map((r, y) => r.map((t, x) => ({
+                t: t,
+                c: t === '=' ? 'eq' : x === 3 ? 'op' : y === 0 ? 'fn' : 'num'
+              })))
+            },
+
+            press(t) {
+              if (t === 'C') {
+                this.parts = []
+                this.cur = '0'
+                this.done = false
+              } else if (OPS.indexOf(t) >= 0) {
+                if (this.cur !== '') this.parts = this.parts.concat(this.cur, t)
+                else this.parts = this.parts.slice(0, -1).concat(t)
+                this.cur = ''
+                this.done = false
+              } else if (t === '=') {
+                if (!this.parts.length) return
+                const all = this.cur !== '' ? this.parts.concat(this.cur) : this.parts.slice(0, -1)
+                const v = calc(all)
+                this.expr = all.join(' ').replace(/\./g, ',') + ' ='
+                this.result = show(v)
+                this.cur = isFinite(v) ? String(Number(v.toPrecision(10))) : '0'
+                this.parts = []
+                this.done = true
+                return
+              } else if (t === '←') {
+                if (this.done) this.cur = '0'
+                else this.cur = this.cur.slice(0, -1)
+                if (this.cur === '-') this.cur = ''
+                this.done = false
+              } else if (t === '±') {
+                if (this.cur !== '' && this.cur !== '0') {
+                  this.cur = this.cur[0] === '-' ? this.cur.slice(1) : '-' + this.cur
+                }
+              } else if (t === '%') {
+                if (this.cur !== '') this.cur = String(Number((Number(this.cur) / 100).toPrecision(10)))
+              } else {
+                if (this.done) {
+                  this.cur = ''
+                  this.done = false
+                }
+                if (t === ',') {
+                  if (this.cur.indexOf('.') < 0) this.cur = (this.cur || '0') + '.'
+                } else if (this.cur === '0') this.cur = t
+                else if (this.cur.length < 12) this.cur += t
+              }
+              this.expr = this.parts.join(' ').replace(/\./g, ',')
+              const last = this.parts.length ? this.parts[this.parts.length - 2] : '0'
+              this.result = (this.cur !== '' ? this.cur : last).replace('.', ',')
+            }
+          }
+          </script>
+
+          <style>
+          .page { width: 432px; height: 514px; flex-direction: column; align-items: center; background-color: #000000; padding-top: 20px; }
+          .screen { width: 350px; height: 108px; flex-direction: column; align-items: flex-end; justify-content: flex-end; }
+          .expr { width: 350px; text-align: right; font-size: 22px; color: #6e6e73; lines: 1; text-overflow: ellipsis; }
+          .result { width: 350px; text-align: right; font-size: 60px; color: #ffffff; lines: 1; }
+          .small { font-size: 40px; }
+          .row { width: 384px; height: 64px; margin-top: 8px; justify-content: space-between; }
+          .key { width: 90px; height: 64px; border-radius: 30px; justify-content: center; align-items: center; }
+          .num { background-color: #1c1c1e; }
+          .fn { background-color: #3a3a3c; }
+          .op { background-color: #2c2c2e; }
+          .eq { background-color: #d1d1d6; }
+          .key:active { background-color: #636366; }
+          .label { font-size: 32px; color: #ffffff; }
+          .op-t { color: #aeaeb2; font-size: 38px; }
+          .eq-t { color: #000000; font-size: 38px; }
+          </style>
+          END_FILE
+          cat > icon.py <<'END_FILE'
+          import zlib,struct
+          def px(x,y):
+              if (x-96)**2+(y-96)**2>96**2: return (0,0,0,0)
+              if 52<=x<140 and (70<=y<86 or 106<=y<122): return (209,209,214,255)
+              return (44,44,46,255)
+          raw=b"".join(b"\0"+bytes(c for x in range(192) for c in px(x,y)) for y in range(192))
+          def ch(t,d): return struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d))
+          open("src/common/logo.png","wb").write(b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",struct.pack(">IIBBBBB",192,192,8,6,0,0,0))+ch(b"IDAT",zlib.compress(raw))+ch(b"IEND",b""))
+          END_FILE
+          python3 icon.py
+          npm install
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calculator-rpk
+          path: dist/*.rpk
+          if-no-files-found: error 
